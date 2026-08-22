@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import Darwin
 
 @_exported import CAltSign
 import CAltSign.Private
@@ -431,12 +432,27 @@ private extension ALTAppleAPI
                 "Header": ["Version": "1.0.1"],
                 "Request": requestParameters
             ]
+
+            var systemInformation = utsname()
+            let kernelRelease: String
+            if uname(&systemInformation) == 0
+            {
+                kernelRelease = withUnsafeBytes(of: &systemInformation.release) {
+                    String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self))
+                }
+            }
+            else
+            {
+                kernelRelease = "24.6.0"
+            }
+
+            let cfNetworkVersion = Bundle(identifier: "com.apple.CFNetwork")?.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "3826.600.41"
             
             let httpHeaders = [
                 "Content-Type": "text/x-xml-plist",
                 "X-MMe-Client-Info": anisetteData.deviceDescription,
                 "Accept": "*/*",
-                "User-Agent": "akd/1.0 CFNetwork/978.0.7 Darwin/18.7.0"
+                "User-Agent": "akd/1.0 CFNetwork/\(cfNetworkVersion) Darwin/\(kernelRelease)"
             ]
             
             let bodyData = try PropertyListSerialization.data(fromPropertyList: parameters, format: .xml, options: 0)
@@ -450,6 +466,16 @@ private extension ALTAppleAPI
                 do
                 {
                     guard let data = data else { throw error ?? ALTAppleAPIError.unknown() }
+
+                    guard let httpResponse = response as? HTTPURLResponse,
+                          (200..<300).contains(httpResponse.statusCode)
+                    else {
+                        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+                        let description = "Apple authentication server returned HTTP \(statusCode)."
+                        throw NSError(domain: NSURLErrorDomain,
+                                      code: NSURLErrorBadServerResponse,
+                                      userInfo: [NSLocalizedDescriptionKey: description])
+                    }
                     
                     guard let responseDictionary = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
                           let dictionary = responseDictionary["Response"] as? [String: Any],
@@ -500,7 +526,7 @@ private extension ALTAppleAPI
             "Content-Type": "application/x-plist",
             "User-Agent": "Xcode",
             "X-Apple-App-Info": "com.apple.gs.xcode.auth",
-            "X-Xcode-Version": "11.2 (11B41)",
+            "X-Xcode-Version": "26.2 (17C52)",
             "X-Apple-Identity-Token": encodedIdentityToken,
             "X-Apple-I-MD-M": anisetteData.machineID,
             "X-Apple-I-MD": anisetteData.oneTimePassword,
