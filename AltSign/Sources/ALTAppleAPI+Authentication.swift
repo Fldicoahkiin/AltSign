@@ -7,7 +7,6 @@
 //
 
 import Foundation
-import Darwin
 
 @_exported import CAltSign
 import CAltSign.Private
@@ -67,7 +66,7 @@ public extension ALTAppleAPI
                 "u": sanitizedAppleID
             ] as [String: Any]
             
-            self.sendAuthenticationRequest(parameters: parameters, anisetteData: anisetteData) { (result) in
+            self.sendAuthenticationRequest(stage: "init", parameters: parameters, anisetteData: anisetteData) { (result) in
                 do
                 {
                     let responseDictionary = try result.get()
@@ -96,7 +95,7 @@ public extension ALTAppleAPI
                         "u": sanitizedAppleID
                     ] as [String: Any]
                     
-                    self.sendAuthenticationRequest(parameters: parameters, anisetteData: anisetteData) { (result) in
+                    self.sendAuthenticationRequest(stage: "complete", parameters: parameters, anisetteData: anisetteData) { (result) in
                         do
                         {
                             let responseDictionary = try result.get()
@@ -117,6 +116,7 @@ public extension ALTAppleAPI
                             context.dsid = dsid
                             
                             let authType = statusDictionary["au"] as? String
+                            NSLog("[AltSignAuth] stage=complete authType=\(authType ?? "none")")
                             switch authType
                             {
                             case "trustedDeviceSecondaryAuth":
@@ -204,7 +204,7 @@ private extension ALTAppleAPI
 {
     func fetchAuthToken(app: String, parameters: [String: Any], context: GSAContext, anisetteData: ALTAnisetteData, completionHandler: @escaping (Result<String, Error>) -> Void)
     {
-        self.sendAuthenticationRequest(parameters: parameters, anisetteData: anisetteData) { (result) in
+        self.sendAuthenticationRequest(stage: "app-token", parameters: parameters, anisetteData: anisetteData) { (result) in
             do
             {
                 let responseDictionary = try result.get()
@@ -422,7 +422,7 @@ private extension ALTAppleAPI
 
 private extension ALTAppleAPI
 {
-    func sendAuthenticationRequest(parameters requestParameters: [String: Any], anisetteData: ALTAnisetteData, completionHandler: @escaping (Result<[String: Any], Error>) -> Void)
+    func sendAuthenticationRequest(stage: String, parameters requestParameters: [String: Any], anisetteData: ALTAnisetteData, completionHandler: @escaping (Result<[String: Any], Error>) -> Void)
     {
         do
         {
@@ -433,26 +433,11 @@ private extension ALTAppleAPI
                 "Request": requestParameters
             ]
 
-            var systemInformation = utsname()
-            let kernelRelease: String
-            if uname(&systemInformation) == 0
-            {
-                kernelRelease = withUnsafeBytes(of: &systemInformation.release) {
-                    String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self))
-                }
-            }
-            else
-            {
-                kernelRelease = "24.6.0"
-            }
-
-            let cfNetworkVersion = Bundle(identifier: "com.apple.CFNetwork")?.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "3826.600.41"
-            
             let httpHeaders = [
                 "Content-Type": "text/x-xml-plist",
                 "X-MMe-Client-Info": anisetteData.deviceDescription,
                 "Accept": "*/*",
-                "User-Agent": "akd/1.0 CFNetwork/\(cfNetworkVersion) Darwin/\(kernelRelease)"
+                "User-Agent": "AuthKit/1 (Macintosh; OS X 26.5.2) (com.apple.dt.Xcode/26.0)"
             ]
             
             let bodyData = try PropertyListSerialization.data(fromPropertyList: parameters, format: .xml, options: 0)
@@ -467,11 +452,15 @@ private extension ALTAppleAPI
                 {
                     guard let data = data else { throw error ?? ALTAppleAPIError.unknown() }
 
-                    guard let httpResponse = response as? HTTPURLResponse,
+                    let httpResponse = response as? HTTPURLResponse
+                    let statusCode = httpResponse?.statusCode ?? 0
+                    let contentType = httpResponse?.value(forHTTPHeaderField: "Content-Type") ?? "unknown"
+                    NSLog("[AltSignAuth] stage=\(stage) status=\(statusCode) contentType=\(contentType) bytes=\(data.count)")
+
+                    guard let httpResponse,
                           (200..<300).contains(httpResponse.statusCode)
                     else {
-                        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-                        let description = "Apple authentication server returned HTTP \(statusCode)."
+                        let description = "Apple authentication server returned HTTP \(statusCode) during \(stage) (\(contentType), \(data.count) bytes)."
                         throw NSError(domain: NSURLErrorDomain,
                                       code: NSURLErrorBadServerResponse,
                                       userInfo: [NSLocalizedDescriptionKey: description])
